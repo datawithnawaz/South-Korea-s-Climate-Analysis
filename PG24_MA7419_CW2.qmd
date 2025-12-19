@@ -1,0 +1,411 @@
+---
+title: "Energy & Environment Analysis: South Korea in Global Context"
+format: revealjs
+editor: visual
+echo:   false
+---
+
+## Research Question 1:
+
+#### How does nuclear power contribute to cutting South Korea’s carbon emissions, and would increasing its nuclear capacity be advantageous?
+
+### The reason of this question based on public interests:
+
+-   South Korea's decision about nuclear power directly impact on its carbon print, energy security and climate future.
+
+-   Understanding whether nuclear energy truly helps cut CO₂ matters to the public because it guides smarter policy decisions and long-term sustainable planning.
+
+```{r}
+
+library(tidyverse)
+library(jsonlite)
+
+electricity_mix <- read.csv(
+  "https://ourworldindata.org/grapher/electricity-prod-source-stacked.csv",
+  check.names = FALSE
+)
+
+co2_emissions <- read.csv(
+  "https://ourworldindata.org/grapher/co2-emissions-per-capita.csv",
+  check.names = FALSE
+)
+
+nuclear_energy <- read.csv(
+  "https://ourworldindata.org/grapher/nuclear-energy-generation.csv",
+  check.names = FALSE
+)
+
+country <- "South Korea"
+
+# Filter to South Korea
+sk_elec_raw <- electricity_mix %>%
+  filter(Entity == country)
+
+# All columns that are specific electricity sources
+elec_source_cols <- names(sk_elec_raw)[
+  grepl("^Electricity from", names(sk_elec_raw)) |
+  grepl("^Other renewables excluding bioenergy", names(sk_elec_raw))
+]
+
+# The nuclear electricity column has this exact name in your dataset:
+nuclear_elec_col <- "Electricity from nuclear - TWh (adapted for visualization of chart electricity-prod-source-stacked)"
+
+sk_electricity <- sk_elec_raw %>%
+  mutate(
+    nuclear_twh    = .data[[nuclear_elec_col]],
+    total_elec_twh = rowSums(across(all_of(elec_source_cols)), na.rm = TRUE),
+    nuclear_share  = nuclear_twh / total_elec_twh
+  ) %>%
+  transmute(
+    entity          = Entity,
+    year            = Year,
+    nuclear_twh,
+    total_elec_twh,
+    nuclear_share
+  )
+
+
+sk_co2 <- co2_emissions %>%
+  filter(Entity == country) %>%
+  transmute(
+    entity          = Entity,
+    year            = Year,
+    co2_per_capita  = `Annual CO₂ emissions (per capita)`
+  )
+
+
+sk_nuclear_energy <- nuclear_energy %>%
+  filter(Entity == country) %>%
+  transmute(
+    entity          = Entity,
+    year            = Year,
+    nuclear_gen_twh = `Electricity from nuclear - TWh`
+  )
+
+
+sk_nuclear_co2 <- sk_electricity %>%
+  left_join(sk_co2,          by = c("entity", "year")) %>%
+  left_join(sk_nuclear_energy, by = c("entity", "year"))
+
+```
+
+## South Korea: Nuclear share of electricity and CO₂ emissions per capita
+
+```{r}
+
+sk_long <- sk_nuclear_co2 %>%
+  select(year, nuclear_share, co2_per_capita) %>%
+  pivot_longer(
+    cols      = c(nuclear_share, co2_per_capita),
+    names_to  = "indicator",
+    values_to = "value"
+  )
+
+ggplot(sk_long, aes(x = year, y = value)) +
+  geom_line() +
+  facet_wrap(~ indicator, scales = "free_y") +
+  labs(
+    title = "South Korea: Nuclear share of electricity and CO₂ emissions per capita",
+    x     = "Year",
+    y     = NULL
+  ) +
+  theme_minimal()
+
+model_q4 <- lm(co2_per_capita ~ nuclear_share + year, data = sk_nuclear_co2)
+
+```
+
+## South Korea: Nuclear share vs CO₂ emissions per capita
+
+```{r}
+
+ggplot(
+  sk_nuclear_co2 %>% filter(!is.na(nuclear_share), !is.na(co2_per_capita)),
+  aes(x = nuclear_share, y = co2_per_capita, colour = year)
+) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE, colour = "black") +
+  labs(
+    title = "South Korea: Nuclear share vs CO₂ emissions per capita",
+    x     = "Nuclear share of electricity (0–1)",
+    y     = "CO₂ emissions per capita (tonnes)"
+  ) +
+  theme_minimal()
+
+```
+
+## Research Question 2:
+
+#### How has South Korea's transition from coal to low-carbon electricity (nuclear and renewable) affected its per capita CO₂ emissions?
+
+### The reason of this question based on public interests:
+
+-   South Korea's shift from coal to low-carbon electricity affects national emissions, climate goals and energy policy.
+
+-   Studying this transition shown whether nuclear and renewables genuinely cuts CO₂, offering evidence to guide effective de-carbonization strategies.
+
+## South Korea: Electricity mix and CO₂ emissions per capita
+
+```{r}
+
+sk_elec_raw <- electricity_mix %>%
+  filter(Entity == country)
+
+elec_source_cols <- names(sk_elec_raw)[
+  grepl("^Electricity from", names(sk_elec_raw))
+]
+
+fossil_patterns     <- c("coal", "oil", "gas")
+low_carbon_patterns <- c("nuclear", "hydro", "solar", "wind",
+                         "renewables", "geo", "bio")
+
+cols_matching_any <- function(cols, patterns) {
+  cols[sapply(cols, function(x) any(grepl(patterns, x, ignore.case = TRUE)))]
+}
+
+coal_cols       <- cols_matching_any(elec_source_cols, "coal")
+low_carbon_cols <- cols_matching_any(elec_source_cols, paste(low_carbon_patterns, collapse = "|"))
+
+sk_electricity <- sk_elec_raw %>%
+  mutate(
+    total_elec_twh     = rowSums(across(all_of(elec_source_cols)), na.rm = TRUE),
+    coal_twh           = if (length(coal_cols) > 0)      rowSums(across(all_of(coal_cols)), na.rm = TRUE) else NA_real_,
+    low_carbon_twh     = if (length(low_carbon_cols) > 0) rowSums(across(all_of(low_carbon_cols)), na.rm = TRUE) else NA_real_,
+    coal_share         = coal_twh / total_elec_twh,
+    low_carbon_share   = low_carbon_twh / total_elec_twh
+  ) %>%
+  transmute(
+    entity          = Entity,
+    year            = Year,
+    total_elec_twh,
+    coal_twh,
+    low_carbon_twh,
+    coal_share,
+    low_carbon_share
+  )
+
+
+sk_co2 <- co2_emissions %>%
+  filter(Entity == country) %>%
+  transmute(
+    entity         = Entity,
+    year           = Year,
+    co2_per_capita = `Annual CO₂ emissions (per capita)`
+  )
+
+
+sk_power_co2 <- sk_electricity %>%
+  left_join(sk_co2, by = c("entity", "year"))
+
+
+sk_long <- sk_power_co2 %>%
+  select(year, low_carbon_share, coal_share, co2_per_capita) %>%
+  pivot_longer(
+    cols      = c(low_carbon_share, coal_share, co2_per_capita),
+    names_to  = "indicator",
+    values_to = "value"
+  )
+
+ggplot(sk_long, aes(x = year, y = value)) +
+  geom_line() +
+  facet_wrap(~ indicator, scales = "free_y") +
+  labs(
+    title = "South Korea: Electricity mix and CO₂ emissions per capita",
+    x     = "Year",
+    y     = NULL
+  ) +
+  theme_minimal()
+
+
+
+```
+
+## South Korea: Low-carbon share of electricity vs CO₂ per capita
+
+```{r}
+
+ggplot(
+  sk_power_co2 %>% filter(!is.na(low_carbon_share), !is.na(co2_per_capita)),
+  aes(x = low_carbon_share, y = co2_per_capita, colour = year)
+) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE, colour = "black") +
+  labs(
+    title = "South Korea: Low-carbon share of electricity vs CO₂ per capita",
+    x     = "Low-carbon share of electricity (0–1)",
+    y     = "CO₂ emissions per capita (tonnes)"
+  ) +
+  theme_minimal()
+
+```
+
+## South Korea: Coal share of electricity vs CO₂ per capita
+
+```{r}
+
+ggplot(
+  sk_power_co2 %>% filter(!is.na(coal_share), !is.na(co2_per_capita)),
+  aes(x = coal_share, y = co2_per_capita, colour = year)
+) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE, colour = "black") +
+  labs(
+    title = "South Korea: Coal share of electricity vs CO₂ per capita",
+    x     = "Coal share of electricity (0–1)",
+    y     = "CO₂ emissions per capita (tonnes)"
+  ) +
+  theme_minimal()
+
+cor_lowcarbon_co2 <- cor(
+  sk_power_co2$low_carbon_share,
+  sk_power_co2$co2_per_capita,
+  use = "complete.obs"
+)
+
+model_lowcarbon <- lm(
+  co2_per_capita ~ low_carbon_share + coal_share + year,
+  data = sk_power_co2
+)
+
+```
+
+## Research Question 3:
+
+#### How does South Korea's reliance on nuclear energy and its per capita CO₂ emissions compare to those of other developed economies?
+
+### The reason for this question based on public interests:
+
+-   South Korea’s heavy use of nuclear power and its CO₂ emissions offer an interesting contrast with other developed countries.
+
+-   Comparing them helps us understand whether relying on nuclear energy truly keeps emissions lower and what lessons other nations can learn.
+
+```{r}
+
+countries <- c("South Korea", "Japan", "Germany", "France", "United States")
+
+elec_source_cols <- c(
+  "Other renewables excluding bioenergy - TWh (adapted for visualization of chart electricity-prod-source-stacked)",
+  "Electricity from bioenergy - TWh (adapted for visualization of chart electricity-prod-source-stacked)",
+  "Electricity from solar - TWh (adapted for visualization of chart electricity-prod-source-stacked)",
+  "Electricity from wind - TWh (adapted for visualization of chart electricity-prod-source-stacked)",
+  "Electricity from hydro - TWh (adapted for visualization of chart electricity-prod-source-stacked)",
+  "Electricity from nuclear - TWh (adapted for visualization of chart electricity-prod-source-stacked)",
+  "Electricity from oil - TWh (adapted for visualization of chart electricity-prod-source-stacked)",
+  "Electricity from gas - TWh (adapted for visualization of chart electricity-prod-source-stacked)",
+  "Electricity from coal - TWh (adapted for visualization of chart electricity-prod-source-stacked)"
+)
+
+nuclear_elec_col <- "Electricity from nuclear - TWh (adapted for visualization of chart electricity-prod-source-stacked)"
+
+elec_comp <- electricity_mix %>%
+  filter(Entity %in% countries) %>%
+  mutate(
+    total_elec_twh = rowSums(across(all_of(elec_source_cols)), na.rm = TRUE),
+    nuclear_twh    = .data[[nuclear_elec_col]],
+    nuclear_share  = nuclear_twh / total_elec_twh
+  ) %>%
+  transmute(
+    country        = Entity,
+    year           = Year,
+    nuclear_twh,
+    total_elec_twh,
+    nuclear_share
+  )
+
+
+co2_comp <- co2_emissions %>%
+  filter(Entity %in% countries) %>%
+  transmute(
+    country        = Entity,
+    year           = Year,
+    co2_per_capita = `Annual CO₂ emissions (per capita)`
+  )
+
+
+nuclear_comp <- nuclear_energy %>%
+  filter(Entity %in% countries) %>%
+  transmute(
+    country        = Entity,
+    year           = Year,
+    nuclear_gen_twh = `Electricity from nuclear - TWh`
+  )
+
+comp_data <- elec_comp %>%
+  left_join(co2_comp,    by = c("country", "year")) %>%
+  left_join(nuclear_comp, by = c("country", "year"))
+
+```
+
+## Nuclear share of electricity over time and CO₂ emissions per capita over time
+
+```{r}
+
+library(patchwork)
+
+p1 <- ggplot(
+  comp_data %>% filter(!is.na(nuclear_share)),
+  aes(x = year, y = nuclear_share, colour = country)
+) +
+  geom_line(size = 1) +
+  labs(
+    x = "Year",
+    y = "Nuclear share (0–1)"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    legend.position = "bottom"
+  )
+
+p2 <- ggplot(
+  comp_data %>% filter(!is.na(co2_per_capita)),
+  aes(x = year, y = co2_per_capita, colour = country)
+) +
+  geom_line(size = 1) +
+  labs(
+    x = "Year",
+    y = "CO₂ per capita (tonnes)"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    legend.position = "none"
+  )
+
+combined_plots <- (p1 + p2) +
+  plot_layout(ncol = 2) +
+  plot_annotation(
+    title = "Nuclear share of electricity over time and CO₂ emissions per capita",
+    theme = theme(
+      # plot.title = element_text(size = 20, face = "bold", hjust = 0.5),
+      plot.margin = margin(t = 10, r = 40, b = 10, l = 40)
+    )
+  )
+
+combined_plots
+
+```
+
+## Nuclear share vs CO₂ emissions per capita
+
+```{r}
+
+ggplot(
+  comp_data %>% filter(!is.na(nuclear_share), !is.na(co2_per_capita)),
+  aes(x = nuclear_share, y = co2_per_capita, colour = country)
+) +
+  geom_point(alpha = 0.7) +
+  geom_smooth(method = "lm", se = FALSE, colour = "black") +
+  labs(
+    title = "Nuclear share vs CO₂ emissions per capita",
+    subtitle = "South Korea compared with Japan, Germany, France, United States",
+    x = "Nuclear share of electricity (0–1)",
+    y = "CO₂ emissions per capita (tonnes)"
+  ) +
+  theme_minimal()
+
+```
+
+## Conclusion:
+
+-   Taken together, all three questions point in the same direction**.** In South Korea, using more nuclear and other low-carbon energy tends to go hand in hand with lower CO₂ emissions per person, while greater reliance on coal is linked to higher emissions.
+-   The recent drop in coal use and growth in low-carbon energy fit this pattern and help explain the decline in emissions.
+-   Compared with other countries, South Korea sits around the middle of the pack, so moving away from coal and expanding low-carbon options, including nuclear power, appears to be an important step toward further emissions reductions.
